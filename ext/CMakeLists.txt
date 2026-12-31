@@ -27,7 +27,7 @@ ENDIF (ENABLE_PGPVRFY)
 
 IF (ENABLE_RPMMD)
     SET (libsolvext_SRCS ${libsolvext_SRCS}
-	repo_repomdxml.c repo_rpmmd.c
+	repo_repomdxml.c repo_rpmmd.c repo_rpmmd_update.c
 	repo_deltainfoxml.c repo_updateinfoxml.c)
     SET (libsolvext_HEADERS ${libsolvext_HEADERS}
 	repo_repomdxml.h repo_rpmmd.h

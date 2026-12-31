@@ -39,6 +39,7 @@ SOLV_1.0 {
 		repo_add_rpmdb_pubkeys;
 		repo_add_rpmdb_reffp;
 		repo_add_rpmmd;
+		repo_update_rpmmd;
 		repo_add_susetags;
 		repo_add_updateinfoxml;
 		repo_add_zyppdb_products;

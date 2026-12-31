@@ -19,3 +19,12 @@ FOREACH(tcdir testcases libsolv-zypptestcases)
         ENDFOREACH ()
     ENDIF ()
 ENDFOREACH ()
+
+IF (ENABLE_RPMMD AND WITH_SYSTEM_ZCHUNK)
+    # needs libzck to create the test files
+    INCLUDE_DIRECTORIES (${PROJECT_SOURCE_DIR}/ext)
+    ADD_EXECUTABLE (rpmmdupdate rpmmdupdate.c)
+    TARGET_LINK_LIBRARIES (rpmmdupdate libsolvext libsolv ${SYSTEM_LIBRARIES})
+    FILE (MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rpmmdupdate.tmp)
+    ADD_TEST (rpmmdupdate rpmmdupdate ${CMAKE_CURRENT_BINARY_DIR}/rpmmdupdate.tmp 200)
+ENDIF ()

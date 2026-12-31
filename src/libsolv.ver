@@ -484,3 +484,8 @@ SOLV_1.4 {
 		pool_presize_idhashes;
 		solv_read_idcounts;
 } SOLV_1.3;
+
+SOLV_1.5 {
+		repo_reorder_solvables;
+		repodata_free_meta;
+} SOLV_1.4;

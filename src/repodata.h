@@ -252,6 +252,7 @@ void repodata_shrink(Repodata *data, int end);
 /* internalize freshly set data, so that it is found by the search
  * functions and written out */
 void repodata_internalize(Repodata *data);
+void repodata_free_meta(Repodata *data);	/* drop all SOLVID_META data, data must be internalized */
 
 /* create an anonymous handle. useful for substructures like
  * fixarray/flexarray  */

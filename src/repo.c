@@ -24,6 +24,7 @@
 #include "repo.h"
 #include "pool.h"
 #include "util.h"
+#include "bitmap.h"
 #include "chksum.h"
 
 #define IDARRAY_BLOCK     4095
@@ -223,6 +224,77 @@ repo_free_solvable_block(Repo *repo, Id start, int count, int reuseids)
 	    memset(data->incoreoffset + (dstart - data->start), 0, (dend - dstart) * sizeof(Id));
 	}
     }
+}
+
+/*
+ * Bring the solvables of a repo in a new order. Solvables that are
+ * not listed in the queue are freed.
+ *
+ * This only works if the solvables form a single block at the end of
+ * the pool and if all repodata areas are internalized. Returns 0 on
+ * success, in the error case nothing is changed.
+ */
+int
+repo_reorder_solvables(Repo *repo, Queue *order)
+{
+  Pool *pool = repo->pool;
+  Repodata *data;
+  Solvable *olds;
+  Id *oldoff;
+  Map seen;
+  int i, j, count = repo->end - repo->start;
+
+  if (!count)
+    return order->count ? -1 : 0;
+  if (repo->end != pool->nsolvables || repo->nsolvables != count || order->count > count || repo->rpmdbid)
+    return -1;
+  FOR_REPODATAS(repo, i, data)
+    if (data->attrs || data->state == REPODATA_STUB)
+      return -1;
+  map_init(&seen, count);
+  for (i = 0; i < order->count; i++)
+    {
+      Id p = order->elements[i] - repo->start;
+      if (p < 0 || p >= count || MAPTST(&seen, p))
+	{
+	  map_free(&seen);
+	  return -1;
+	}
+      MAPSET(&seen, p);
+    }
+  map_free(&seen);
+
+  pool_freewhatprovides(pool);
+  olds = solv_memdup2(pool->solvables + repo->start, count, sizeof(Solvable));
+  for (i = 0; i < order->count; i++)
+    pool->solvables[repo->start + i] = olds[order->elements[i] - repo->start];
+  /* the leftover entries are freed below */
+  for (; i < count; i++)
+    {
+      memset(pool->solvables + repo->start + i, 0, sizeof(Solvable));
+      pool->solvables[repo->start + i].repo = repo;
+    }
+  solv_free(olds);
+
+  oldoff = solv_calloc(count, sizeof(Id));
+  FOR_REPODATAS(repo, i, data)
+    {
+      Id *newoff;
+      if (!data->incoreoffset || data->start >= data->end)
+	continue;
+      memset(oldoff, 0, count * sizeof(Id));
+      memcpy(oldoff + (data->start - repo->start), data->incoreoffset, (data->end - data->start) * sizeof(Id));
+      repodata_extend_block(data, repo->start, count);
+      newoff = data->incoreoffset;
+      for (j = 0; j < order->count; j++)
+	newoff[j] = oldoff[order->elements[j] - repo->start];
+      for (; j < count; j++)
+	newoff[j] = 0;
+    }
+  solv_free(oldoff);
+  if (count > order->count)
+    repo_free_solvable_block(repo, repo->start + order->count, count - order->count, 1);
+  return 0;
 }
 
 /* specialized version of repo_add_solvable_block that inserts the new solvable

@@ -43,6 +43,8 @@ struct solv_zchunk {
   unsigned int nchunks;		/* chunks left */
   unsigned char *chunks;
 
+  unsigned char *dict_chk_ptr;	/* checksum of the dictionary chunk */
+
   ZSTD_DCtx *dctx;
   ZSTD_DDict *ddict;
 
@@ -132,7 +134,7 @@ skip_bytes(FILE *fp, size_t skip, Chksum *chk)
 }
 
 static int
-nextchunk(struct solv_zchunk *zck, unsigned int streamid)
+nextchunk(struct solv_zchunk *zck, unsigned int streamid, int skip)
 {
   unsigned char *p = zck->chunks;
   unsigned char *chunk_chk_ptr;
@@ -173,6 +175,10 @@ nextchunk(struct solv_zchunk *zck, unsigned int streamid)
 	return 0;
     }
   zck->chunks = p;
+  if (streamid == 0)
+    zck->dict_chk_ptr = chunk_chk_ptr;
+  if (skip)
+    return skip_bytes(zck->fp, chunk_len, zck->data_chk);
 
   /* ok, read the compressed chunk */
   if (!chunk_len)
@@ -351,7 +357,7 @@ solv_zchunk_open(FILE *fp, unsigned int streamid)
     }
 
   /* setup dictionary */
-  if (!nextchunk(zck, 0))
+  if (!nextchunk(zck, 0, 0))
     {
       zck->fp = 0;
       return open_error(zck);
@@ -393,7 +399,7 @@ solv_zchunk_read(struct solv_zchunk *zck, char *buf, size_t len)
 	      zck->eof = 1;
 	      return n;
 	    }
-	  if (!nextchunk(zck, zck->streamid))
+	  if (!nextchunk(zck, zck->streamid, 0))
 	    {
 	      zck->eof = 2;
 	      return -1;
@@ -406,6 +412,60 @@ solv_zchunk_read(struct solv_zchunk *zck, char *buf, size_t len)
       zck->buf_avail -= bite;
     }
   return n;
+}
+
+/* return information about all unread chunks. Returns NULL if the file
+ * uses features that we do not support or if the checksums are too weak
+ * to identify a chunk. */
+struct solv_zchunk_info *
+solv_zchunk_getchunks(struct solv_zchunk *zck, int *nchunks, unsigned int *chksumtypep, unsigned int *chksumlenp, const unsigned char **dictchksump)
+{
+  struct solv_zchunk_info *chunks;
+  unsigned char *p = zck->chunks;
+  unsigned int i, chunk_len;
+
+  *nchunks = 0;
+  if ((zck->flags & 1) != 0 || zck->streamid != 1 || !zck->dict_chk_ptr || zck->chunk_chk_type == 0)
+    return 0;
+  if (!zck->nchunks || zck->nchunks > (unsigned int)(zck->hdr_end - p))
+    return 0;
+  chunks = solv_calloc(zck->nchunks, sizeof(*chunks));
+  for (i = 0; i < zck->nchunks; i++)
+    {
+      if (zck->hdr_end - p <= (int)zck->chunk_chk_len)
+	break;
+      chunks[i].chksum = p;
+      p += zck->chunk_chk_len;
+      if ((p = getuint(p, zck->hdr_end, &chunk_len)) == 0)
+	break;
+      if ((p = getuint(p, zck->hdr_end, &chunks[i].uncompressed_len)) == 0)
+	break;
+    }
+  if (i < zck->nchunks)
+    {
+      solv_free(chunks);
+      return 0;
+    }
+  *nchunks = zck->nchunks;
+  *chksumtypep = zck->chunk_chk_type;
+  *chksumlenp = zck->chunk_chk_len;
+  *dictchksump = zck->dict_chk_ptr;
+  return chunks;
+}
+
+/* read or skip one chunk. Returns NULL on error. The returned data is
+ * valid until the next call. If the chunk was skipped, the returned
+ * pointer must not be dereferenced. */
+unsigned char *
+solv_zchunk_nextchunk(struct solv_zchunk *zck, int skip, unsigned int *lenp)
+{
+  static unsigned char empty[1];
+  *lenp = 0;
+  if (!zck->nchunks || !nextchunk(zck, zck->streamid, skip))
+    return 0;
+  *lenp = zck->buf_avail;
+  zck->buf_avail = 0;		/* consumed */
+  return zck->buf ? zck->buf : empty;
 }
 
 int

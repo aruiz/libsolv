@@ -3783,6 +3783,20 @@ entrydone:
 #endif
 }
 
+/* drop all SOLVID_META data of an internalized repodata area */
+void
+repodata_free_meta(Repodata *data)
+{
+  if (data->xattrs)
+    data->xattrs[1] = solv_free(data->xattrs[1]);	/* SOLVID_META */
+  if (!data->incoredata || data->incoredatalen < 2)
+    return;
+  /* the schema id of the meta data is at offset 1. Schema 0 has no keys. */
+  data->incoredata[1] = 0;
+  data->mainschema = 0;
+  data->mainschemaoffsets = solv_free(data->mainschemaoffsets);
+}
+
 void
 repodata_disable_paging(Repodata *data)
 {
