@@ -355,6 +355,7 @@ do_update(Repo *repo, FILE *fp, const char *language, int flags, int full, int *
   /* the zchunk code closes the file, so work on a duplicate */
   if (fseek(fp, 0, SEEK_SET) != 0 || (fd = dup(fileno(fp))) == -1)
     return pool_error(pool, -1, "repo_update_rpmmd: need a seekable file");
+  solv_setcloexec(fd, 1);
   if ((zfp = fdopen(fd, "r")) == 0)
     {
       close(fd);

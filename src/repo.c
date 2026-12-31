@@ -249,8 +249,12 @@ repo_reorder_solvables(Repo *repo, Queue *order)
   if (repo->end != pool->nsolvables || repo->nsolvables != count || order->count > count || repo->rpmdbid)
     return -1;
   FOR_REPODATAS(repo, i, data)
-    if (data->attrs || data->state == REPODATA_STUB)
-      return -1;
+    {
+      if (data->attrs || data->state == REPODATA_STUB)
+	return -1;
+      if (data->start < data->end && (data->start < repo->start || data->end > repo->end))
+	return -1;
+    }
   map_init(&seen, count);
   for (i = 0; i < order->count; i++)
     {
