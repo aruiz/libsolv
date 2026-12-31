@@ -18,6 +18,9 @@ extern int repo_add_rpmmd(Repo *repo, FILE *fp, const char *language, int flags)
  * complete parse, but all old repository meta data is dropped, so
  * repo_add_repomdxml() must be called afterwards.
  *
+ * Every now and then, and after a libsolv update, all packages are parsed
+ * even if they could be reused.
+ *
  * The packages must be the last ones in the pool. In the error case the
  * repo is empty.
  *

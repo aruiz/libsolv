@@ -257,6 +257,44 @@ static void damage(const char *fn)
   fclose(fp);
 }
 
+/* Damage in the old data that cannot be detected must go away at some point */
+static void test_damage(void)
+{
+  static struct state st;
+  char *zck = strdup(path("damage.zck")), *fn = strdup(path("damage.solv"));
+  char *expected = 0, *got; int i, reused, wrong = 0;
+
+  for (st.n = 0; st.n < 100; st.n++)
+    { st.p[st.n].num = st.n * 3; st.p[st.n].ver = 1; }
+  writezck(zck, &st, 0, 0);
+  for (i = 0; i < 100; i++)
+    {
+      Pool *pool = pool_create();
+      Repo *repo = i ? loadsolv(pool, fn) : repo_create(pool, "test");
+      FILE *fp = fopen(zck, "r");
+      if (!fp || repo_update_rpmmd(repo, fp, 0, 0, &reused))
+	DIE("update failed: %s", pool_errstr(pool));
+      fclose(fp);
+      if (i == 1)
+	pool->solvables[repo->start + 50].evr = pool_str2id(pool, "6.6.6-6", 1);
+      addrepomd(repo, 0);
+      got = finish(pool, repo, fn);
+      if (!i)
+	{ expected = got; continue; }
+      if (strcmp(expected, got) == 0)
+	{ free(got); break; }
+      free(got);
+      if (!reused)
+	DIE("damage survived a complete parse");
+      wrong++;
+    }
+  if (i == 100 || wrong < 5)
+    DIE("damage test: wrong for %d updates", wrong);
+  free(expected);
+  free(zck);
+  free(fn);
+}
+
 int main(int argc, char **argv)
 {
   struct state st, prev;
@@ -370,6 +408,7 @@ int main(int argc, char **argv)
       free(got);
       free(zck);
     }
+  test_damage();
   printf("%d updates, %d complete, %d rejected, %d damaged but fine\n", reusedrounds, fullrounds, errors, survived);
   if (rounds >= 50 && (reusedrounds < rounds / 4 || !fullrounds || !errors))
     DIE("not everything was tested");

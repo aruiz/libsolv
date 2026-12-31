@@ -27,6 +27,7 @@
 #include "pool.h"
 #include "repo.h"
 #include "util.h"
+#include "solvversion.h"
 #include "repo_rpmmd.h"
 
 #ifdef ENABLE_ZCHUNK_COMPRESSION
@@ -35,6 +36,10 @@
 #include "solv_zchunk.h"
 
 #define INDEX_VERSION 1
+
+/* Do a complete parse after that many updates in a row. Solv files have no
+ * checksum, this makes sure that a damaged package does not stay forever. */
+#define MAX_UPDATES 30
 
 /* do a complete parse if less than a third of the data can be kept */
 #define WORTH_UPDATING(reused, total) ((reused) >= (total) / 3)
@@ -168,35 +173,43 @@ static unsigned char *
 index_header(const char *language, unsigned int chksumtype, unsigned int chksumlen, const unsigned char *dictchksum, int *lenp)
 {
   int langlen = language ? strlen(language) : 0;
-  unsigned char *hdr;
+  int verlen = strlen(solv_version);
+  unsigned char *hdr, *p;
 
   if (langlen > 255)
     langlen = 255;
-  hdr = solv_malloc(4 + langlen + chksumlen);
-  hdr[0] = INDEX_VERSION;
-  hdr[1] = chksumtype;
-  hdr[2] = chksumlen;
-  hdr[3] = langlen;
+  p = hdr = solv_malloc(5 + verlen + langlen + chksumlen);
+  *p++ = INDEX_VERSION;
+  *p++ = chksumtype;
+  *p++ = chksumlen;
+  /* a different libsolv version may create different data */
+  *p++ = verlen;
+  memcpy(p, solv_version, verlen);
+  p += verlen;
+  *p++ = langlen;
   if (langlen)
-    memcpy(hdr + 4, language, langlen);
+    memcpy(p, language, langlen);
+  p += langlen;
   /* the chunk checksums are about the compressed data, so they are
    * only comparable if the same dictionary is used */
-  memcpy(hdr + 4 + langlen, dictchksum, chksumlen);
-  *lenp = 4 + langlen + chksumlen;
+  memcpy(p, dictchksum, chksumlen);
+  p += chksumlen;
+  *lenp = p - hdr;
   return hdr;
 }
 
 static void
-write_index(Repodata *data, const unsigned char *hdr, int hdrlen, struct chunk *chunks, int nchunks, unsigned int chksumlen)
+write_index(Repodata *data, const unsigned char *hdr, int hdrlen, int nupdates, struct chunk *chunks, int nchunks, unsigned int chksumlen)
 {
   int i;
   unsigned char *index, *p;
 
-  if (nchunks > (0x3fffffff - hdrlen) / (int)(chksumlen + 4))
+  if (nchunks > (0x3fffffff - hdrlen - 1) / (int)(chksumlen + 4))
     return;
-  p = index = solv_malloc(hdrlen + nchunks * (chksumlen + 4));
+  p = index = solv_malloc(hdrlen + 1 + nchunks * (chksumlen + 4));
   memcpy(p, hdr, hdrlen);
   p += hdrlen;
+  *p++ = nupdates;
   for (i = 0; i < nchunks; i++)
     {
       unsigned int count = chunks[i].count;
@@ -213,7 +226,7 @@ write_index(Repodata *data, const unsigned char *hdr, int hdrlen, struct chunk *
 
 /* returns the old chunks if the index is usable and matches the repo */
 static struct chunk *
-read_index(Repo *repo, const unsigned char *hdr, int hdrlen, unsigned int chksumlen, unsigned char **indexp, int *nchunksp)
+read_index(Repo *repo, const unsigned char *hdr, int hdrlen, unsigned int chksumlen, unsigned char **indexp, int *nchunksp, int *nupdatesp)
 {
   Repodata *data;
   const unsigned char *blob, *p;
@@ -230,7 +243,10 @@ read_index(Repo *repo, const unsigned char *hdr, int hdrlen, unsigned int chksum
   if (data->localpool)
     return 0;
   blob = repodata_lookup_binary(data, SOLVID_META, REPOSITORY_ZCHUNKINDEX, &len);
-  if (!blob || len <= hdrlen || memcmp(blob, hdr, hdrlen) != 0 || (len - hdrlen) % (chksumlen + 4) != 0)
+  if (!blob || len <= hdrlen + 1 || memcmp(blob, hdr, hdrlen) != 0 || (len - hdrlen - 1) % (chksumlen + 4) != 0)
+    return 0;
+  *nupdatesp = blob[hdrlen++];
+  if (*nupdatesp >= MAX_UPDATES)
     return 0;
   /* the lookup result is only valid until the next lookup */
   *indexp = solv_memdup(blob, len);
@@ -342,7 +358,7 @@ do_update(Repo *repo, FILE *fp, const char *language, int flags, int full, int *
   unsigned char *hdr = 0, *index = 0;
   const unsigned char *dictchksum;
   unsigned int chksumtype, chksumlen;
-  int i, j, fd, nold, hdrlen, nreused = 0, ret = -1;
+  int i, j, fd, nold, hdrlen, nupdates = 0, nreused = 0, ret = -1;
   int start, oldcount;
   Repodata *data;
   Queue order;
@@ -382,7 +398,7 @@ do_update(Repo *repo, FILE *fp, const char *language, int flags, int full, int *
 
   if (!full)
     {
-      old = read_index(repo, hdr, hdrlen, chksumlen, &index, &nold);
+      old = read_index(repo, hdr, hdrlen, chksumlen, &index, &nold, &nupdates);
       if (!old || !match_chunks(up.chunks, up.nchunks, old, nold, chksumlen))
 	{
 	  ret = 0;
@@ -433,7 +449,7 @@ do_update(Repo *repo, FILE *fp, const char *language, int flags, int full, int *
 	repodata_set_void(data, SOLVID_META, REPOSITORY_FILTEREDFILELIST);
     }
   if (!up.bad_layout)
-    write_index(data, hdr, hdrlen, up.chunks, up.nchunks, chksumlen);
+    write_index(data, hdr, hdrlen, full ? 0 : nupdates + 1, up.chunks, up.nchunks, chksumlen);
   repodata_internalize(data);
   if (reusedp)
     *reusedp = nreused;
