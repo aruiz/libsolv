@@ -390,13 +390,15 @@ compress_buf(Ref *htab, Ref *hnext,
   return oo;
 }
 
+/* Returns the decompressed size or 0 if the data is corrupt. Never reads
+   more than IN_LEN bytes or writes more than OUT_LEN bytes.  */
 static unsigned int
-unchecked_decompress_buf(const unsigned char *in, unsigned int in_len,
-			  unsigned char *out,
-			  unsigned int out_len __attribute__((unused)))
+decompress_buf(const unsigned char *in, unsigned int in_len,
+	       unsigned char *out, unsigned int out_len)
 {
   unsigned char *orig_out = out;
   const unsigned char *in_end = in + in_len;
+  const unsigned char *out_end = out + out_len;
   while (in < in_end)
     {
       unsigned int first = *in++;
@@ -415,6 +417,8 @@ unchecked_decompress_buf(const unsigned char *in, unsigned int in_len,
 	case 6: case 7:
 	  /* a 0LLLLLLL */
 	  /* fprintf (stderr, "lit: 1\n"); */
+	  if (out == out_end)
+	    return 0;
 	  *out++ = first;
 	  continue;
 	case 8: case 9:
@@ -422,6 +426,8 @@ unchecked_decompress_buf(const unsigned char *in, unsigned int in_len,
 	  {
 	    unsigned int l = first & 31;
 	    /* fprintf (stderr, "lit: %d\n", l); */
+	    if (l >= in_end - in || l >= out_end - out)
+	      return 0;
 	    do
 	      *out++ = *in++;
 	    while (l--);
@@ -430,6 +436,8 @@ unchecked_decompress_buf(const unsigned char *in, unsigned int in_len,
 	case 10: case 11:
 	  /* c 101oolll <8o> */
 	  {
+	    if (in == in_end)
+	      return 0;
 	    o = first & (3 << 3);
 	    o = (o << 5) | *in++;
 	    first = (first & 7) + 2;
@@ -438,6 +446,8 @@ unchecked_decompress_buf(const unsigned char *in, unsigned int in_len,
 	case 12: case 13:
 	  /* d 110lllll <8o> */
 	  {
+	    if (in == in_end)
+	      return 0;
 	    o = *in++;
 	    first = (first & 31) + 10;
 	    break;
@@ -445,6 +455,8 @@ unchecked_decompress_buf(const unsigned char *in, unsigned int in_len,
 	case 14:
 	  /* e 1110llll <8o> <8o> */
 	  {
+	    if (in_end - in < 2)
+	      return 0;
 	    o = in[0] | (in[1] << 8);
 	    in += 2;
 	    first = (first & 15) + 3;
@@ -455,6 +467,8 @@ unchecked_decompress_buf(const unsigned char *in, unsigned int in_len,
 	  /* g  11111lll <8l> <8o> <8o> <8o> */
 	  {
 	    first = first & 15;
+	    if (in_end - in < (first >= 8 ? 4 : 3))
+	      return 0;
 	    if (first >= 8)
 	      {
 		first = (((first - 8) << 8) | in[0]) + 5;
@@ -472,6 +486,8 @@ unchecked_decompress_buf(const unsigned char *in, unsigned int in_len,
 	}
       /* fprintf(stderr, "ref: %d @ %d\n", first, o); */
       o++;
+      if (o > out - orig_out || first > out_end - out)
+	return 0;
       o = -o;
 #if 0
       /* We know that first will not be zero, and this loop structure is
@@ -534,77 +550,6 @@ unchecked_decompress_buf(const unsigned char *in, unsigned int in_len,
 #endif
     }
   return out - orig_out;
-}
-
-static unsigned int
-check_decompress_buf(const unsigned char *in, unsigned int in_len)
-{
-  unsigned int out_len = 0;
-  const unsigned char *in_end = in + in_len;
-  while (in < in_end)
-    {
-      unsigned int first = *in++;
-      int o;
-      switch (first >> 4)
-	{
-	default:
-	  /* This default case can't happen, but GCCs VRP is not strong
-	     enough to see this, so make this explicitely not fall to
-	     the end of the switch, so that we don't have to initialize
-	     o above.  */
-	  continue;
-	case 0: case 1:
-	case 2: case 3:
-	case 4: case 5:
-	case 6: case 7:
-	  out_len++;
-	  continue;
-	case 8: case 9:
-	  /* b 100lllll <l+1 bytes> */
-	  first = (first & 31) + 1;
-	  in += first;
-	  out_len += first;
-	  continue;
-	case 10: case 11:
-	  /* c 101oolll <8o> */
-	  o = (first & (3 << 3)) << 5 | *in++;
-	  first = (first & 7) + 2;
-	  break;
-	case 12: case 13:
-	  /* d 110lllll <8o> */
-	  o = *in++;
-	  first = (first & 31) + 10;
-	  break;
-	case 14:
-	  /* e 1110llll <8o> <8o> */
-	  o = in[0] | (in[1] << 8);
-	  in += 2;
-	  first = (first & 15) + 3;
-	  break;
-	case 15:
-	  /* f1 1111llll <8l> <8o> <8o> */
-	  /* g  11111lll <8l> <8o> <8o> <8o> */
-	  first = first & 15;
-	  if (first >= 8)
-	    {
-	      first = (((first - 8) << 8) | in[0]) + 5;
-	      o = in[1] | (in[2] << 8) | (in[3] << 16);
-	      in += 4;
-	    }
-	  else
-	    {
-	      first = ((first << 8) | in[0]) + 19;
-	      o = in[1] | (in[2] << 8);
-	      in += 3;
-	    }
-	  break;
-	}
-      /* fprintf(stderr, "ref: %d @ %d\n", first, o); */
-      if (o >= out_len)
-	return 0;
-      out_len += first;
-    }
-  return out_len;
 }
 
 /**********************************************************************/
@@ -781,8 +726,8 @@ repopagestore_load_page_range(Repopagestore *store, unsigned int pstart, unsigne
 	  if (compressed)
 	    {
 	      unsigned int out_len;
-	      out_len = unchecked_decompress_buf(buf, in_len, dest, REPOPAGE_BLOBSIZE);
-	      if (out_len != REPOPAGE_BLOBSIZE && pnum < store->num_pages - 1)
+	      out_len = decompress_buf(buf, in_len, dest, REPOPAGE_BLOBSIZE);
+	      if (!out_len || (out_len != REPOPAGE_BLOBSIZE && pnum < store->num_pages - 1))
 	        {
 #ifdef DEBUG_PAGING
 	          fprintf(stderr, "can't decompress\n");
@@ -840,10 +785,7 @@ repopagestore_compress_page(unsigned char *page, unsigned int len, unsigned char
 unsigned int
 repopagestore_decompress_page(const unsigned char *cpage, unsigned int len, unsigned char *page, unsigned int max)
 {
-  unsigned int l = check_decompress_buf(cpage, len);
-  if (l == 0 || l > max)
-    return 0;
-  return unchecked_decompress_buf(cpage, len, page, max);
+  return decompress_buf(cpage, len, page, max);
 }
 
 
@@ -951,8 +893,8 @@ repopagestore_read_or_setup_pages(Repopagestore *store, FILE *fp, unsigned int p
 	    }
 	  if (compressed)
 	    {
-	      out_len = unchecked_decompress_buf(buf, in_len, dest, REPOPAGE_BLOBSIZE);
-	      if (out_len != REPOPAGE_BLOBSIZE && i < npages - 1)
+	      out_len = decompress_buf(buf, in_len, dest, REPOPAGE_BLOBSIZE);
+	      if (!out_len || (out_len != REPOPAGE_BLOBSIZE && i < npages - 1))
 	        {
 		  return SOLV_ERROR_CORRUPT;
 	        }
@@ -1017,7 +959,7 @@ transfer_file(FILE * from, FILE * to, int compress)
 	      exit(1);
 	    }
 	  out_len =
-	    unchecked_decompress_buf(inb, in_len, outb, sizeof(outb));
+	    decompress_buf(inb, in_len, outb, sizeof(outb));
 	  if (fwrite(outb, out_len, 1, to) != 1)
 	    {
 	      perror("can't write output");
@@ -1115,7 +1057,7 @@ benchmark(FILE * from)
     {
       calib_loop *= 2;
       for (i = 0; i < calib_loop; i++)
-	unchecked_decompress_buf(outb, out_len, inb, sizeof(inb));
+	decompress_buf(outb, out_len, inb, sizeof(inb));
       per_loop += calib_loop;
     }
 
@@ -1125,7 +1067,7 @@ benchmark(FILE * from)
   start = clock();
   for (i = 0; i < 10; i++)
     for (j = 0; j < per_loop; j++)
-      unchecked_decompress_buf(outb, out_len, inb, sizeof(inb));
+      decompress_buf(outb, out_len, inb, sizeof(inb));
   end = clock();
   seconds = (end - start) / (float) CLOCKS_PER_SEC;
   fprintf(stderr, "%.2f seconds == %.2f MB/s\n", seconds,
