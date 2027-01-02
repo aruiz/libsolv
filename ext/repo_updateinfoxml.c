@@ -104,6 +104,7 @@ static struct solv_xmlparser_element stateswitches[] = {
 
 struct parsedata {
   int ret;
+  int flags;
   Pool *pool;
   Repo *repo;
   Repodata *data;
@@ -315,6 +316,12 @@ startElement(struct solv_xmlparser *xmlp, int state, const char *name, const cha
 	n = name ? pool_str2id(pool, name, 1) : 0;
 	a = arch ? pool_str2id(pool, arch, 1) : 0;
 
+	if (a && (pd->flags & UPDATEINFO_ONLY_POOLARCH) != 0 && pool->id2arch && a != ARCH_SRC && a != ARCH_NOSRC && !pool_arch2score(pool, a))
+	  {
+	    pd->pkghandle = 0;		/* skip this package */
+	    break;
+	  }
+
 	/* generated conflicts for the package */
 	if (a && a != ARCH_NOARCH)
 	  {
@@ -445,6 +452,8 @@ endElement(struct solv_xmlparser *xmlp, int state, char *content)
       break;
 
     case STATE_PACKAGE:
+      if (!pd->pkghandle)
+	break;
       repodata_add_flexarray(pd->data, pd->handle, UPDATE_COLLECTION, pd->pkghandle);
       queue_push2(&pd->collectionq, UPDATE_COLLECTION, pd->pkghandle);
       pd->pkghandle = 0;
@@ -453,7 +462,8 @@ endElement(struct solv_xmlparser *xmlp, int state, char *content)
       /* <filename>libntlm-0.4.2-1.fc8.x86_64.rpm</filename> */
       /* <filename>libntlm-0.4.2-1.fc8.x86_64.rpm</filename> */
     case STATE_FILENAME:
-      repodata_set_str(pd->data, pd->pkghandle, UPDATE_COLLECTION_FILENAME, content);
+      if (pd->pkghandle)
+	repodata_set_str(pd->data, pd->pkghandle, UPDATE_COLLECTION_FILENAME, content);
       break;
 
       /* <reboot_suggested>True</reboot_suggested> */
@@ -462,7 +472,8 @@ endElement(struct solv_xmlparser *xmlp, int state, char *content)
 	{
 	  /* FIXME: this is per-package, the global flag should be computed at runtime */
 	  repodata_set_void(pd->data, pd->handle, UPDATE_REBOOT);
-	  repodata_set_void(pd->data, pd->pkghandle, UPDATE_REBOOT);
+	  if (pd->pkghandle)
+	    repodata_set_void(pd->data, pd->pkghandle, UPDATE_REBOOT);
 	}
       break;
 
@@ -472,7 +483,8 @@ endElement(struct solv_xmlparser *xmlp, int state, char *content)
 	{
 	  /* FIXME: this is per-package, the global flag should be computed at runtime */
 	  repodata_set_void(pd->data, pd->handle, UPDATE_RESTART);
-	  repodata_set_void(pd->data, pd->pkghandle, UPDATE_RESTART);
+	  if (pd->pkghandle)
+	    repodata_set_void(pd->data, pd->pkghandle, UPDATE_RESTART);
 	}
       break;
 
@@ -482,7 +494,8 @@ endElement(struct solv_xmlparser *xmlp, int state, char *content)
 	{
 	  /* FIXME: this is per-package, the global flag should be computed at runtime */
 	  repodata_set_void(pd->data, pd->handle, UPDATE_RELOGIN);
-	  repodata_set_void(pd->data, pd->pkghandle, UPDATE_RELOGIN);
+	  if (pd->pkghandle)
+	    repodata_set_void(pd->data, pd->pkghandle, UPDATE_RELOGIN);
 	}
       break;
     default:
@@ -503,6 +516,7 @@ repo_add_updateinfoxml(Repo *repo, FILE *fp, int flags)
   pd.pool = pool;
   pd.repo = repo;
   pd.data = data;
+  pd.flags = flags;
   queue_init(&pd.collectionq);
   solv_xmlparser_init(&pd.xmlp, stateswitches, &pd, startElement, endElement);
   if (solv_xmlparser_parse(&pd.xmlp, fp) != SOLV_XMLPARSER_OK)

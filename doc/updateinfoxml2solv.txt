@@ -18,6 +18,10 @@ The updateinfoxml2solv tool reads rpm-md's updateinfo xml data from stdin,
 and writes it as solv file to standard output. Update elements are converted
 into special *patch:* pseudo packages.
 
+*-a* 'ARCH'::
+Ignore the packages that cannot be installed on architecture 'ARCH'. Source
+packages are always kept.
+
 See Also
 --------
 mergesolv(1), createrepo(8)

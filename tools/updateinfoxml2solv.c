@@ -20,9 +20,10 @@ static void
 usage(int status)
 {
   fprintf(stderr, "\nUsage:\n"
-          "updateinfoxml2solv [-h]\n"
+          "updateinfoxml2solv [-h] [-a ARCH]\n"
 	  "  reads a 'updateinfo.xml' file from <stdin> and writes a .solv file to <stdout>\n"
 	  "  -h : print help & exit\n"
+	  "  -a ARCH : ignore packages that cannot be installed on ARCH\n"
 	 );
   exit(status);
 }
@@ -35,12 +36,16 @@ main(int argc, char **argv)
   Pool *pool = pool_create();
   Repo *repo = repo_create(pool, "<stdin>");
 
-  while ((c = getopt(argc, argv, "h")) >= 0)
+  while ((c = getopt(argc, argv, "ha:")) >= 0)
     {
       switch(c)
 	{
 	case 'h':
 	  usage(0);
+	  break;
+	case 'a':
+	  pool_setarch(pool, optarg);
+	  flags |= UPDATEINFO_ONLY_POOLARCH;
 	  break;
 	default:
 	  usage(1);
