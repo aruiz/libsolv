@@ -1199,6 +1199,11 @@ repo_add_solv(Repo *repo, FILE *fp, int flags)
   needchunk = 1;
   for(;;)
     {
+      if (dp > bufend)
+	{
+	  data.error = pool_error(pool, SOLV_ERROR_EOF, "buffer overrun");
+	  break;
+	}
       /* make sure we have enough room */
       if (keydepth == 0 || needchunk)
 	{
@@ -1206,11 +1211,6 @@ repo_add_solv(Repo *repo, FILE *fp, int flags)
 	  /* read data chunk to dp */
 	  if (data.error)
 	    break;
-	  if (left < 0)
-	    {
-              data.error = pool_error(pool, SOLV_ERROR_EOF, "buffer overrun");
-	      break;
-	    }
 	  if (left < maxsize)
 	    {
 	      if (left)
