@@ -1292,7 +1292,8 @@ printf("=> %s %s %p\n", pool_id2str(pool, keys[key].name), pool_id2str(pool, key
       switch (keys[key].type)
 	{
 	case REPOKEY_TYPE_ID:
-	  dp = data_read_id_max(dp, &did, idmap, numid + numrel, &data);
+	  /* name, arch, evr and vendor are always strings, not relations */
+	  dp = data_read_id_max(dp, &did, idmap, s && id >= SOLVABLE_NAME && id <= SOLVABLE_VENDOR ? numid : numid + numrel, &data);
 	  if (s && id == SOLVABLE_NAME)
 	    s->name = did;
 	  else if (s && id == SOLVABLE_ARCH)
